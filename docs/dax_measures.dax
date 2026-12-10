@@ -1,0 +1,121 @@
+// ============================================================================
+// ТОП-20 формул DAX для аналитического дашборда (ПЗ №7, ПМИАОИЗД)
+// Датасеты: Superstore (Orders), RFM-анализ (RFM), Складские остатки (Balances)
+// ============================================================================
+
+// 7. CALENDAR — справочник дат
+Календарь = CALENDAR(MIN(Orders[Order Date]), MAX(Orders[Order Date]))
+
+// 8. FORMAT — вычисляемые столбцы в таблице дат
+День недели = FORMAT('Календарь'[Date], "DDD", "ru-RU")
+Месяц = FORMAT('Календарь'[Date], "MMM", "ru-RU")
+
+// 6. SUMX — базовая мера чистой выручки с учётом скидки
+Чистая выручка = SUMX(Orders, Orders[Sales] * (1 - Orders[Discount]))
+
+// 1. CALCULATE — расчёт с переопределением контекста фильтра
+Выручка Technology = CALCULATE([Чистая выручка], Orders[Category] = "Technology")
+
+// 2. KEEPFILTERS — сохранение внешнего фильтра без перезаписи
+Выручка Technology (KEEPFILTERS) =
+CALCULATE(
+    [Чистая выручка],
+    KEEPFILTERS(Orders[Category] = "Technology")
+)
+
+// 3. FILTER — отбор крупных прибыльных заказов
+Крупные прибыльные заказы =
+CALCULATE(
+    [Чистая выручка],
+    FILTER(Orders, Orders[Sales] >= 500 && Orders[Profit] > 0)
+)
+
+// 4. ALL (и ALLSELECTED) — доля региона от общего итога
+Доля региона (ALL), % =
+DIVIDE(
+    [Чистая выручка],
+    CALCULATE([Чистая выручка], ALL(Orders[Region]))
+)
+
+Доля региона (ALLSELECTED), % =
+DIVIDE(
+    [Чистая выручка],
+    CALCULATE([Чистая выручка], ALLSELECTED(Orders[Region]))
+)
+
+// 5. REMOVEFILTERS — явное снятие фильтров внутри CALCULATE
+Доля региона (REMOVEFILTERS), % =
+DIVIDE(
+    [Чистая выручка],
+    CALCULATE([Чистая выручка], REMOVEFILTERS(Orders[Region]))
+)
+
+// 9. DATEADD — продажи за аналогичный период прошлого года
+Выручка прошлый год =
+CALCULATE(
+    [Чистая выручка],
+    DATEADD('Календарь'[Date], -1, YEAR)
+)
+
+// 10. TOTALYTD — нарастающий итог с начала года
+Выручка YTD = TOTALYTD([Чистая выручка], 'Календарь'[Date])
+
+// 11. LASTNONBLANK — последний непустой остаток на складе
+Остаток LNB =
+CALCULATE(
+    SUM(Balances[StockBalance]),
+    LASTNONBLANK('Календарь'[Date], CALCULATE(SUM(Balances[StockBalance])))
+)
+
+// 12. CLOSINGBALANCEYEAR — остаток строго на 31 декабря
+Остаток на конец года =
+CLOSINGBALANCEYEAR(SUM(Balances[StockBalance]), 'Календарь'[Date])
+
+// 13. TREATAS — виртуальная фильтрация по несвязанной таблице городов
+Выручка топ-3 городов =
+CALCULATE(
+    [Чистая выручка],
+    TREATAS({"New York City", "Los Angeles", "Seattle"}, Orders[City])
+)
+
+// 14. VALUES — количество уникальных клиентов в текущем контексте
+Уникальных клиентов = COUNTROWS(VALUES(Orders[Customer ID]))
+
+// 15. SELECTEDVALUE и 16. HASONEVALUE — динамический заголовок отчёта
+Заголовок дашборда =
+VAR _fmt = FORMAT([Чистая выручка], "#,0.00", "ru-RU")
+RETURN
+    IF(
+        HASONEVALUE(Orders[Region]),
+        "Продажи (" & SELECTEDVALUE(Orders[Region]) & "): " & _fmt & " $",
+        "Продажи (Все регионы): " & _fmt & " $"
+    )
+
+// 17. ISINSCOPE — управление отображением уровней иерархии
+Уровень иерархии =
+SWITCH(
+    TRUE(),
+    ISINSCOPE(Orders[Sub-Category]), [Чистая выручка],
+    ISINSCOPE(Orders[Category]), "Категория: " & FORMAT([Чистая выручка], "#,0", "ru-RU"),
+    "Общий итог"
+)
+
+// 18. USERELATIONSHIP — расчёт выручки по неактивной связи (дате отгрузки)
+Выручка по дате отгрузки =
+CALCULATE(
+    [Чистая выручка],
+    USERELATIONSHIP(Orders[Ship Date], 'Календарь'[Date])
+)
+
+// 19. ADDCOLUMNS и 20. SUMMARIZE — витрина RFM-сегментации клиентов
+RFM_Витрина =
+ADDCOLUMNS(
+    SUMMARIZE(
+        RFM,
+        RFM[ID клиента],
+        "Frequency", COUNTROWS(RFM),
+        "Monetary", SUM(RFM[Сумма покупки])
+    ),
+    "AvgCheck", DIVIDE([Monetary], [Frequency]),
+    "Segment", IF([Monetary] >= 25000 && [Frequency] >= 8, "VIP", "Стандарт")
+)
